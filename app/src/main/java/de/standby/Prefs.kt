@@ -23,6 +23,7 @@ object Prefs {
             is String -> s.getString(key, def) as T
             is Boolean -> s.getBoolean(key, def) as T
             is Int -> s.getInt(key, def) as T
+            is Long -> s.getLong(key, def) as T
             is Float -> s.getFloat(key, def) as T
             else -> def
         }
@@ -34,6 +35,7 @@ object Prefs {
             is String -> e.putString(key, v)
             is Boolean -> e.putBoolean(key, v)
             is Int -> e.putInt(key, v)
+            is Long -> e.putLong(key, v)
             is Float -> e.putFloat(key, v)
         }
         e.apply()
@@ -72,6 +74,11 @@ object Prefs {
     var musicHoldMin by P("music_hold_min", 2)
     var popupAuto by P("popup_auto", true)
     var popupSeconds by P("popup_seconds", 10)
+    var startPage by P("start_page", "clock") // clock | dash | timer | split | info
+    var seenRelease by P("seen_release", 0)
+    var pagesReset by P("pages_reset_v15", false)
+    var pageTimer by P("page_timer", false)
+    var dashBottom by P("dash_bottom", "timer") // timer | study | off
     var pageDash by P("page_dash", false)
     var dashInit by P("dash_init", false)
     var dashClock by P("dash_clock", true)
@@ -81,8 +88,8 @@ object Prefs {
     var dashMusic by P("dash_music", true)
     var dashQueue by P("dash_queue", true)
     var dashMusicRight by P("dash_music_right", true)
-    var pageSplit by P("page_split", true)
-    var pageInfo by P("page_info", true)
+    var pageSplit by P("page_split", false)
+    var pageInfo by P("page_info", false)
 
     // Display
     var brightnessMode by P("brightness_mode", "auto") // auto | bright | dim

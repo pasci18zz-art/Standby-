@@ -70,7 +70,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-enum class Page { DASH, CLOCK, MUSIC, SPLIT, INFO }
+enum class Page { DASH, CLOCK, TIMER, MUSIC, SPLIT, INFO }
 
 @Composable
 fun rememberNow(): State<LocalDateTime> {
@@ -154,11 +154,18 @@ fun StandbyRoot(window: Window) {
     val pages = buildList {
         if (Prefs.pageDash) add(Page.DASH)
         add(Page.CLOCK)
+        if (Prefs.pageTimer) add(Page.TIMER)
         if (musicActive) add(Page.MUSIC)
         if (Prefs.pageSplit) add(Page.SPLIT)
         if (Prefs.pageInfo) add(Page.INFO)
     }
-    val pager = rememberPagerState { pages.size }
+    // Startseite: die eingestellte Seite, falls sie aktiv ist – sonst die Uhr.
+    val startIndex = remember {
+        val want = when (Prefs.startPage) { "dash" -> Page.DASH; "timer" -> Page.TIMER; "split" -> Page.SPLIT; "info" -> Page.INFO; else -> Page.CLOCK }
+        pages.indexOf(want).takeIf { it >= 0 } ?: pages.indexOf(Page.CLOCK).coerceAtLeast(0)
+    }
+    val pager = rememberPagerState(initialPage = startIndex) { pages.size }
+    var showNew by remember { mutableStateOf(Prefs.seenRelease < RELEASE) }
 
     var overlay by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
@@ -256,6 +263,7 @@ fun StandbyRoot(window: Window) {
             when (pages.getOrNull(i)) {
                 Page.DASH -> DashboardPage(now, media, musicActive)
                 Page.CLOCK -> ClockPage(now, media, musicActive) { popupAuto = false; musicPopup = true }
+                Page.TIMER -> TimerPage()
                 Page.MUSIC -> media?.let { MusicPage(it) }
                 Page.SPLIT -> SplitPage(now, media, musicActive)
                 Page.INFO -> InfoPage()
@@ -320,9 +328,13 @@ fun StandbyRoot(window: Window) {
             }
         }
 
+        if (showNew && !settings) {
+            WhatsNew(onClose = { Prefs.seenRelease = RELEASE; showNew = false })
+        }
+
         }
       }
-      if (settings) SettingsScreen(onClose = { settings = false })
+      if (settings) SettingsScreen(onClose = { settings = false }, onShowNew = { settings = false; showNew = true })
     }
 }
 

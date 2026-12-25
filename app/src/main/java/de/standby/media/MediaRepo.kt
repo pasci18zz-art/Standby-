@@ -34,6 +34,8 @@ data class MediaInfo(
     val lastPlayingAt: Long,
     val queue: List<QueueEntry> = emptyList(),
     val activeQueueId: Long = -1,
+    /** Der Player hat die Wiedergabe beendet (nicht nur pausiert). */
+    val stopped: Boolean = false,
 ) {
     /** Die Titel nach dem aktuellen (sofern der Player seine Warteschlange teilt). */
     fun upcoming(): List<QueueEntry> {
@@ -49,7 +51,8 @@ data class MediaInfo(
     /** Anzeigen, solange Musik läuft oder bis zur eingestellten Zeit nach einer Pause (0 = immer). */
     fun visible(): Boolean {
         val min = de.standby.Prefs.musicHoldMin
-        return playing || min == 0 || SystemClock.elapsedRealtime() - lastPlayingAt < min * 60_000L
+        if (title.isBlank() && cover == null) return false
+        return playing || min == 0 || (!stopped && SystemClock.elapsedRealtime() - lastPlayingAt < min * 60_000L)
     }
 }
 
@@ -63,11 +66,16 @@ object MediaRepo {
     private var lastPlayingAt = -1_000_000L
     private val handler = Handler(Looper.getMainLooper())
 
+    private var sessions: List<MediaController> = emptyList()
+    private var lastKey = ""
+    private var lastCover: Bitmap? = null
+
+    /** Jede aktive Sitzung meldet Änderungen – so wechselt die Anzeige sofort, wenn ein anderer Player startet. */
     private val callback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) = publish()
-        override fun onPlaybackStateChanged(state: PlaybackState?) = publish()
+        override fun onMetadataChanged(metadata: MediaMetadata?) = repick()
+        override fun onPlaybackStateChanged(state: PlaybackState?) = repick()
         override fun onSessionDestroyed() = refresh()
-        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) = publish()
+        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) = repick()
     }
 
     private fun component(ctx: Context) = ComponentName(ctx, MediaListener::class.java)
@@ -100,13 +108,33 @@ object MediaRepo {
     }
 
     private fun pick(list: List<MediaController>) {
-        val best = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-            ?: list.firstOrNull { it.metadata != null }
-        if (best?.sessionToken != controller?.sessionToken) {
-            controller?.unregisterCallback(callback)
-            controller = best
-            best?.registerCallback(callback, handler)
-        }
+        val old = sessions
+        for (c in old) if (list.none { it.sessionToken == c.sessionToken }) c.unregisterCallback(callback)
+        for (c in list) if (old.none { it.sessionToken == c.sessionToken }) c.registerCallback(callback, handler)
+        sessions = list
+        repick()
+    }
+
+    private fun hasTitle(c: MediaController): Boolean {
+        val md = c.metadata ?: return false
+        return !(md.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)).isNullOrBlank()
+    }
+
+    private fun isPlaying(c: MediaController): Boolean {
+        val s = c.playbackState?.state
+        return s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_BUFFERING
+    }
+
+    /** Wählt die passende Sitzung: laufende zuerst (die bisherige bleibt, falls mehrere laufen), sonst die zuletzt benutzte. */
+    private fun repick() {
+        val list = sessions
+        val cur = controller
+        val playing = list.filter { isPlaying(it) && hasTitle(it) }
+        val best = playing.firstOrNull { it.sessionToken == cur?.sessionToken }
+            ?: playing.firstOrNull()
+            ?: list.firstOrNull { it.sessionToken == cur?.sessionToken && hasTitle(it) }
+            ?: list.firstOrNull { hasTitle(it) }
+        controller = best
         publish()
     }
 
@@ -118,16 +146,32 @@ object MediaRepo {
         }
         val md = c.metadata
         val st = c.playbackState
-        val playing = st?.state == PlaybackState.STATE_PLAYING || st?.state == PlaybackState.STATE_BUFFERING
+        val playing = isPlaying(c)
         if (playing) lastPlayingAt = SystemClock.elapsedRealtime()
         val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
         val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: ""
-        val cover = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        val key = c.packageName + "|" + title + "|" + artist
+        var cover = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        if (cover == null) {
+            // Manche Player (z. B. YouTube Music) liefern nur eine Bild-Adresse.
+            val uri = md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+                ?: md?.getString(MediaMetadata.METADATA_KEY_ART_URI)
+                ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+            if (uri != null) cover = bigArt(uri)
+        }
+        // Kommt das Bild erst kurz nach dem Titel, das bisherige Cover desselben Titels behalten – kein Aufblitzen der Farben.
+        if (cover != null) {
+            lastKey = key
+            lastCover = cover
+        } else if (key == lastKey) {
+            cover = lastCover
+        }
+        val state = st?.state
         info.value = MediaInfo(
             pkg = c.packageName,
             appName = appLabel(c.packageName),
@@ -150,7 +194,21 @@ object MediaRepo {
                 )
             },
             activeQueueId = st?.activeQueueItemId ?: -1,
+            stopped = state == PlaybackState.STATE_STOPPED || state == PlaybackState.STATE_NONE || state == PlaybackState.STATE_ERROR,
         )
+    }
+
+    private val loading = HashSet<String>()
+
+    /** Großes Cover aus einer Bild-Adresse: kommt aus dem Zwischenspeicher oder wird im Hintergrund geladen und danach neu veröffentlicht. */
+    private fun bigArt(uri: String): Bitmap? {
+        artCache.get("640|$uri")?.let { return it }
+        if (uri in artFailed || !loading.add(uri)) return null
+        Thread {
+            loadArt(uri, 640)
+            handler.post { loading.remove(uri); publish() }
+        }.start()
+        return null
     }
 
     private fun appLabel(pkg: String): String {
@@ -177,15 +235,18 @@ object MediaRepo {
     fun previous() = controller?.transportControls?.skipToPrevious() ?: Unit
     // ---------- Cover der Warteschlange ----------
 
-    private val artCache = android.util.LruCache<String, Bitmap>(40)
+    private val artCache = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
     private val artFailed = HashSet<String>()
 
     /**
      * Lädt ein Cover über die Bild-Adresse, die der Player mitliefert (Internet oder Inhalts-Anbieter).
      * Gibt null zurück, wenn der Player keines herausgibt.
      */
-    fun loadArt(uri: String): Bitmap? {
-        artCache.get(uri)?.let { return it }
+    fun loadArt(uri: String, max: Int = 160): Bitmap? {
+        val ck = "$max|$uri"
+        artCache.get(ck)?.let { return it }
         if (uri in artFailed) return null
         val ctx = app ?: return null
         val bmp = try {
@@ -197,11 +258,11 @@ object MediaRepo {
                 else -> null
             }
             stream?.use { android.graphics.BitmapFactory.decodeStream(it) }
-                ?.let { b -> if (b.width > 160) Bitmap.createScaledBitmap(b, 160, 160 * b.height / b.width, true) else b }
+                ?.let { b -> if (b.width > max) Bitmap.createScaledBitmap(b, max, (max * b.height / b.width).coerceAtLeast(1), true) else b }
         } catch (_: Throwable) {
             null
         }
-        if (bmp != null) artCache.put(uri, bmp) else synchronized(artFailed) { artFailed.add(uri) }
+        if (bmp != null) artCache.put(ck, bmp) else synchronized(artFailed) { artFailed.add(uri) }
         return bmp
     }
 

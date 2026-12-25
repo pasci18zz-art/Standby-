@@ -114,7 +114,7 @@ private class Cand(val h: Float, val s: Float, val v: Float, val w: Float)
  * Gibt es zu wenig Farbunterschied, werden passende Nachbarfarbtöne dazugemischt – so wird die Uhr bunt.
  */
 private fun buildCoverPal(bmp: Bitmap): CoverPal {
-    val p = Palette.from(bmp).maximumColorCount(24).generate()
+    val p = Palette.from(bmp).maximumColorCount(24).resizeBitmapArea(120 * 120).generate()
     val total = p.swatches.sumOf { it.population }.coerceAtLeast(1)
     val cands = p.swatches.map { sw ->
         val a = FloatArray(3)
@@ -142,8 +142,10 @@ private fun buildCoverPal(bmp: Bitmap): CoverPal {
 
 @Composable
 fun rememberCoverPalette(bmp: Bitmap?): State<CoverPal> = produceState(DefaultCoverPal, bmp) {
+    // Ohne Cover (z. B. kurz beim Titelwechsel) bleiben die bisherigen Farben stehen statt auf Standard zu springen.
+    if (bmp == null) return@produceState
     value = withContext(Dispatchers.Default) {
-        if (bmp == null) DefaultCoverPal else runCatching { buildCoverPal(bmp) }.getOrDefault(DefaultCoverPal)
+        runCatching { buildCoverPal(bmp) }.getOrDefault(DefaultCoverPal)
     }
 }
 

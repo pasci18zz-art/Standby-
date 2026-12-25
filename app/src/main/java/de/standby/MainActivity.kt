@@ -20,12 +20,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         Planner.init(this)
-        if (!Prefs.dashInit) {
-            Prefs.dashInit = true
-            if (resources.configuration.smallestScreenWidthDp >= 600) {
-                Prefs.pageDash = true
-                Prefs.pageSplit = false
-            }
+        // Ab dieser Version ist standardmäßig nur die Uhr-Seite aktiv; zusätzliche Seiten schaltest du in den Einstellungen zu.
+        if (!Prefs.pagesReset) {
+            Prefs.pagesReset = true
+            Prefs.pageDash = false
+            Prefs.pageSplit = false
+            Prefs.pageInfo = false
+            Prefs.startPage = "clock"
         }
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

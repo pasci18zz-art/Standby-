@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.standby.Prefs
 import de.standby.backdrops
+import de.standby.data.BuildTimer
 import de.standby.data.Planner
 import de.standby.data.Weather
 import de.standby.media.MediaRepo
@@ -62,18 +63,26 @@ import androidx.compose.ui.graphics.Brush
 import kotlinx.coroutines.launch
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+private fun Section(title: String, open: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp)
+            .padding(vertical = 5.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(Color.White.copy(alpha = if (open) 0.08f else 0.05f)),
     ) {
-        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        content()
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(if (open) "▾" else "▸", color = Color.White.copy(alpha = 0.6f), fontSize = 18.sp)
+        }
+        androidx.compose.animation.AnimatedVisibility(open) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                content()
+            }
+        }
     }
 }
 
@@ -147,12 +156,19 @@ private fun HueSlider(label: String, hue: Float, onChange: (Float) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(onClose: () -> Unit) {
+fun SettingsScreen(onClose: () -> Unit, onShowNew: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val musicAccess by MediaRepo.hasAccess.collectAsState()
     val account by Planner.account.collectAsState()
+    var openId by remember { mutableStateOf<String?>(null) }
+    val hint = Color.White.copy(alpha = 0.6f)
+
+    @Composable
+    fun Sec(id: String, title: String, content: @Composable () -> Unit) =
+        Section(title, openId == id, { openId = if (openId == id) null else id }, content)
 
     Box(Modifier.fillMaxSize().background(Color(0xF00E0E12))) {
         Column(
@@ -169,9 +185,29 @@ fun SettingsScreen(onClose: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
 
-            Section("Uhr") {
+            Sec("pages", "Seiten & Start") {
+                Text("Zwischen den Seiten wischst du hin und her. Die Uhr-Seite ist immer da.", color = hint, fontSize = 14.sp)
+                Text("Startseite", color = hint, fontSize = 14.sp)
+                Chips(
+                    buildList {
+                        add("clock" to "Uhr")
+                        if (Prefs.pageDash) add("dash" to "Startbild")
+                        if (Prefs.pageTimer) add("timer" to "Timer")
+                        if (Prefs.pageSplit) add("split" to "Uhr + Musik")
+                        if (Prefs.pageInfo) add("info" to "Infos")
+                    },
+                    Prefs.startPage,
+                ) { Prefs.startPage = it }
+                SwitchRow("Tablet-Startbild", Prefs.pageDash) { Prefs.pageDash = it; if (!it && Prefs.startPage == "dash") Prefs.startPage = "clock" }
+                SwitchRow("Bauzeit-Timer (Audi)", Prefs.pageTimer) { Prefs.pageTimer = it; if (!it && Prefs.startPage == "timer") Prefs.startPage = "clock" }
+                SwitchRow("Uhr + Musik / Aufgaben", Prefs.pageSplit) { Prefs.pageSplit = it; if (!it && Prefs.startPage == "split") Prefs.startPage = "clock" }
+                SwitchRow("Infos (Wetter, Aufgaben, Klausuren)", Prefs.pageInfo) { Prefs.pageInfo = it; if (!it && Prefs.startPage == "info") Prefs.startPage = "clock" }
+                Text("Die Musik-Seite erscheint automatisch, solange etwas läuft.", color = hint, fontSize = 13.sp)
+            }
+
+            Sec("clock", "Uhr") {
                 Chips(clockStyles, Prefs.clockStyle) { Prefs.clockStyle = it }
-                Text("Farben (Linien-Uhr)", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                Text("Farben (Linien-Uhr)", color = hint, fontSize = 14.sp)
                 ColorDots(
                     palettes.map { it.id to (it.spectrum + it.colon) } + ("custom" to (customPalette().spectrum + customPalette().colon)),
                     Prefs.palette,
@@ -187,7 +223,7 @@ fun SettingsScreen(onClose: () -> Unit) {
                     HueSlider("Doppelpunkt", Prefs.customHColon) { Prefs.customHColon = it }
                 }
                 SwitchRow("Verspielte Linien (mit Lücken, wie Daily Board)", Prefs.playfulLines) { Prefs.playfulLines = it }
-                Text("Hintergrund", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                Text("Hintergrund", color = hint, fontSize = 14.sp)
                 ColorDots(backdrops.map { it.id to listOf(it.color) }, Prefs.background) { Prefs.background = it }
                 SwitchRow("Farben vom Cover übernehmen (Uhr & Hintergrund)", Prefs.coverTheme) { Prefs.coverTheme = it }
                 SwitchRow("24-Stunden-Format", Prefs.use24h) { Prefs.use24h = it }
@@ -195,7 +231,7 @@ fun SettingsScreen(onClose: () -> Unit) {
                 SwitchRow("Datum unter der Uhr", Prefs.showDate) { Prefs.showDate = it }
             }
 
-            Section("Musik") {
+            Sec("music", "Musik") {
                 Text(
                     if (musicAccess) "✓ Zugriff auf laufende Musik ist aktiv." else "Damit Titel, Cover und Steuerung angezeigt werden, braucht die App Zugriff auf Benachrichtigungen.",
                     color = if (musicAccess) Color(0xFF86EFAC) else Color.White.copy(alpha = 0.8f), fontSize = 15.sp,
@@ -206,51 +242,73 @@ fun SettingsScreen(onClose: () -> Unit) {
                     }
                 }
                 SwitchRow("Mini-Player unter der Uhr", Prefs.miniPlayer) { Prefs.miniPlayer = it }
-                Text("Nach einer Pause noch anzeigen für …", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                Text("Nach einer Pause noch anzeigen für …", color = hint, fontSize = 14.sp)
                 Chips(listOf("2" to "2 Min.", "10" to "10 Min.", "30" to "30 Min.", "120" to "2 Std.", "0" to "Immer"), Prefs.musicHoldMin.toString()) { Prefs.musicHoldMin = it.toInt() }
                 SwitchRow("Musik-Fenster bei neuem Lied automatisch öffnen", Prefs.popupAuto) { Prefs.popupAuto = it }
                 if (Prefs.popupAuto) {
-                    Text("Offen bleiben für …", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                    Text("Offen bleiben für …", color = hint, fontSize = 14.sp)
                     Chips(listOf(5, 10, 15, 20, 30).map { it.toString() to "$it Sek." }, Prefs.popupSeconds.toString()) { Prefs.popupSeconds = it.toInt() }
                 }
             }
 
-            Section("Tablet-Startbild") {
-                Text("Eigene Startseite aus Bausteinen: Uhr, Datum, Wetter, Lernzeit, Musik und Warteschlange – jeden einzeln ein- und ausschaltbar.", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
-                SwitchRow("Startbild als erste Seite", Prefs.pageDash) { Prefs.pageDash = it }
-                if (Prefs.pageDash) {
-                    SwitchRow("Uhr", Prefs.dashClock) { Prefs.dashClock = it }
-                    SwitchRow("Datum", Prefs.dashDate) { Prefs.dashDate = it }
-                    SwitchRow("Wetter", Prefs.dashWeather) { Prefs.dashWeather = it }
-                    SwitchRow("Lernzeit (Klappuhr aus dem Schulplaner)", Prefs.dashStudy) { Prefs.dashStudy = it }
-                    SwitchRow("Musik mit Cover und Steuerung", Prefs.dashMusic) { Prefs.dashMusic = it }
-                    SwitchRow("Warteschlange", Prefs.dashQueue) { Prefs.dashQueue = it }
-                    Chips(listOf("right" to "Musik rechts", "left" to "Musik links"), if (Prefs.dashMusicRight) "right" else "left") { Prefs.dashMusicRight = it == "right" }
+            Sec("timer", "Bauzeit-Timer") {
+                val total = BuildTimer.elapsed()
+                Text("Gestoppte Zeit: ${BuildTimer.fmt(total)}" + if (BuildTimer.running) " (läuft)" else "", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(BuildTimer.label, { BuildTimer.label = it }, label = { Text("Name (z. B. Modell)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Schnell ändern", color = hint, fontSize = 14.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("+15 Min." to 15L, "+30 Min." to 30L, "+1 Std." to 60L, "+2 Std." to 120L, "−15 Min." to -15L, "−1 Std." to -60L).forEach { (label, min) ->
+                        OutlinedButton({ BuildTimer.add(min * 60_000L) }) { Text(label) }
+                    }
                 }
+                Text("Genaue Zeit nachtragen", color = hint, fontSize = 14.sp)
+                var hTxt by remember { mutableStateOf("") }
+                var mTxt by remember { mutableStateOf("") }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        hTxt, { hTxt = it.filter(Char::isDigit).take(4) }, label = { Text("Stunden") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        mTxt, { mTxt = it.filter(Char::isDigit).take(4) }, label = { Text("Minuten") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
+                    )
+                }
+                val entered = ((hTxt.toLongOrNull() ?: 0L) * 60L + (mTxt.toLongOrNull() ?: 0L)) * 60_000L
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ BuildTimer.add(entered); hTxt = ""; mTxt = "" }, enabled = entered > 0) { Text("Hinzufügen") }
+                    OutlinedButton({ BuildTimer.add(-entered); hTxt = ""; mTxt = "" }, enabled = entered > 0) { Text("Abziehen") }
+                    OutlinedButton({ BuildTimer.add(entered - BuildTimer.elapsed()); hTxt = ""; mTxt = "" }, enabled = entered > 0) { Text("Setzen auf") }
+                }
+                OutlinedButton({ BuildTimer.reset() }) { Text("Auf 0 zurücksetzen") }
             }
 
-            Section("Seiten") {
-                Text("Zur Seite wischen: Uhr → Musik (nur wenn etwas läuft) → Uhr + Musik → Infos", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
-                SwitchRow("Seite „Uhr + Musik / Aufgaben“", Prefs.pageSplit) { Prefs.pageSplit = it }
-                SwitchRow("Seite „Infos“ (Wetter, Aufgaben, Klausuren)", Prefs.pageInfo) { Prefs.pageInfo = it }
+            Sec("dash", "Tablet-Startbild") {
+                Text("Bausteine des Startbilds – jeden einzeln ein- und ausschaltbar. Das Startbild selbst schaltest du unter „Seiten & Start“ ein.", color = hint, fontSize = 14.sp)
+                SwitchRow("Uhr", Prefs.dashClock) { Prefs.dashClock = it }
+                SwitchRow("Datum", Prefs.dashDate) { Prefs.dashDate = it }
+                SwitchRow("Wetter", Prefs.dashWeather) { Prefs.dashWeather = it }
+                SwitchRow("Musik mit Cover und Steuerung", Prefs.dashMusic) { Prefs.dashMusic = it }
+                SwitchRow("Warteschlange", Prefs.dashQueue) { Prefs.dashQueue = it }
+                Text("Unten links", color = hint, fontSize = 14.sp)
+                Chips(listOf("timer" to "Bauzeit-Timer", "study" to "Lernzeit", "off" to "Nichts"), Prefs.dashBottom) { Prefs.dashBottom = it }
+                Chips(listOf("right" to "Musik rechts", "left" to "Musik links"), if (Prefs.dashMusicRight) "right" else "left") { Prefs.dashMusicRight = it == "right" }
             }
 
-            Section("Ausrichtung") {
-                Text("Die App steht hochkant, das Bild bleibt aber im Querformat-Layout und wird gedreht.", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+            Sec("display", "Anzeige & Ausrichtung") {
+                Text("Helligkeit", color = hint, fontSize = 14.sp)
+                Chips(listOf("auto" to "Automatisch (Nachtmodus)", "bright" to "Immer hell", "dim" to "Immer gedimmt"), Prefs.brightnessMode) { Prefs.brightnessMode = it }
+                Stepper("Nacht ab", Prefs.nightFrom) { Prefs.nightFrom = it }
+                Stepper("bis", Prefs.nightTo) { Prefs.nightTo = it }
+                SwitchRow("Pixel-Verschiebung gegen Einbrennen", Prefs.pixelShift) { Prefs.pixelShift = it }
+                Text("Drehung: Die App steht hochkant, das Bild bleibt im Querformat-Layout und wird gedreht.", color = hint, fontSize = 14.sp)
                 Chips(
                     listOf("cw" to "Oberkante rechts", "ccw" to "Oberkante links", "off" to "Nicht drehen"),
                     Prefs.rotateMode,
                 ) { Prefs.rotateMode = it }
             }
 
-            Section("Anzeige & Nacht") {
-                Chips(listOf("auto" to "Automatisch (Nachtmodus)", "bright" to "Immer hell", "dim" to "Immer gedimmt"), Prefs.brightnessMode) { Prefs.brightnessMode = it }
-                Stepper("Nacht ab", Prefs.nightFrom) { Prefs.nightFrom = it }
-                Stepper("bis", Prefs.nightTo) { Prefs.nightTo = it }
-                SwitchRow("Pixel-Verschiebung gegen Einbrennen", Prefs.pixelShift) { Prefs.pixelShift = it }
-            }
-
-            Section("Wetter") {
+            Sec("weather", "Wetter") {
                 var q by remember { mutableStateOf(Prefs.city) }
                 var msg by remember { mutableStateOf<String?>(null) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -267,7 +325,7 @@ fun SettingsScreen(onClose: () -> Unit) {
                 msg?.let { Text(it, color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp) }
             }
 
-            Section("Schulplaner") {
+            Sec("planner", "Schulplaner") {
                 if (account != null) {
                     Text("Verbunden als $account", color = Color(0xFF86EFAC), fontSize = 16.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -307,9 +365,11 @@ fun SettingsScreen(onClose: () -> Unit) {
                 }
             }
 
-            Section("Automatisch beim Laden starten") {
+            Sec("about", "Info & Tipps") {
+                Button(onShowNew) { Text("Was ist neu?") }
                 Text(
-                    "Samsung: Einstellungen → Modi und Routinen → Routinen → „+“\n" +
+                    "Automatisch beim Laden starten (Samsung):\n" +
+                        "Einstellungen → Modi und Routinen → Routinen → „+“\n" +
                         "Wenn: Ladestatus → Kabellos laden (oder Laden)\n" +
                         "Dann: Apps → App öffnen → Standby\n" +
                         "Tipp: Unter Einstellungen → Akku die App von der Optimierung ausnehmen.",

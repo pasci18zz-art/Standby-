@@ -102,7 +102,10 @@ private fun LeftColumn(now: LocalDateTime, modifier: Modifier) {
                 }
             }
         }
-        if (Prefs.dashStudy) StudyFlip(now, Modifier.fillMaxWidth())
+        when (Prefs.dashBottom) {
+            "timer" -> TimerCard(Modifier.fillMaxWidth().padding(bottom = 4.dp))
+            "study" -> StudyFlip(now, Modifier.fillMaxWidth())
+        }
     }
 }
 
